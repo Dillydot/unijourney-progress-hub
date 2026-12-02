@@ -1,13 +1,5 @@
-import { useMemo, useRef, useState } from "react";
-import {
-  Bell,
-  BellRing,
-  ChevronLeft,
-  ChevronRight,
-  ExternalLink,
-  Link2,
-  MapPin,
-} from "lucide-react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { ChevronDown, ChevronLeft, ChevronRight, ExternalLink, Link2, MapPin } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -41,9 +33,6 @@ export type CalendarEvent = {
 const copy = {
   en: {
     title: "Calendar",
-    intro:
-      "Course dates, exam periods and registration deadlines from kth.se. Open a course for its full schedule in TimeEdit.",
-    example: "From kth.se",
     connect: "Connect your schedule",
     connectDescription: "Add your personal KTH schedule to the UniJourney calendar.",
     openSettingsStep: "Open your KTH calendar settings",
@@ -69,15 +58,10 @@ const copy = {
     prev: "Previous",
     next: "Next",
     weekShort: "Week",
-    nothing: "Nothing scheduled",
     moreEvents: (count: number) => `${count} more events`,
     allDay: "All day",
     open: "Open",
     openMaps: "Open in Google Maps",
-    setReminder: "Remind me",
-    removeReminder: "Remove reminder",
-    reminderOn: "Reminder on",
-    remindersSet: "reminders set",
     kinds: {
       lecture: "Lecture",
       seminar: "Seminar",
@@ -90,9 +74,6 @@ const copy = {
   },
   sv: {
     title: "Kalender",
-    intro:
-      "Kursdatum, tentaperioder och anmälningsdatum från kth.se. Öppna en kurs för hela schemat i TimeEdit.",
-    example: "Från kth.se",
     connect: "Anslut ditt schema",
     connectDescription: "Lägg till ditt personliga KTH-schema i UniJourneys kalender.",
     openSettingsStep: "Öppna dina kalenderinställningar på KTH",
@@ -118,15 +99,10 @@ const copy = {
     prev: "Föregående",
     next: "Nästa",
     weekShort: "Vecka",
-    nothing: "Inget planerat",
     moreEvents: (count: number) => `${count} fler händelser`,
     allDay: "Heldag",
     open: "Öppna",
     openMaps: "Öppna i Google Maps",
-    setReminder: "Påminn mig",
-    removeReminder: "Ta bort påminnelse",
-    reminderOn: "Påminnelse på",
-    remindersSet: "påminnelser satta",
     kinds: {
       lecture: "Föreläsning",
       seminar: "Seminarium",
@@ -167,14 +143,21 @@ const isoWeek = (d: Date) => {
 const mapsUrl = (location: string) =>
   `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${location}, KTH, Stockholm`)}`;
 
-export function CalendarScreen({ lang, events }: { lang: Lang; events: CalendarEvent[] }) {
+export function CalendarScreen({
+  lang,
+  events,
+  demo = false,
+}: {
+  lang: Lang;
+  events: CalendarEvent[];
+  demo?: boolean;
+}) {
   const c = copy[lang];
   const [view, setView] = useState<"week" | "month">("week");
   const todayKey = toKey(new Date());
-  const [monthDetails, setMonthDetails] = useState<{ date: string; eventId?: string }>();
-  const monthDetailsTrigger = useRef<HTMLButtonElement>(null);
+  const [dayDetails, setDayDetails] = useState<{ date: string; eventId?: string }>();
+  const dayDetailsTrigger = useRef<HTMLButtonElement>(null);
   const [cursor, setCursor] = useState(() => new Date());
-  const [reminders, setReminders] = useState<Set<string>>(new Set());
   const [connectOpen, setConnectOpen] = useState(false);
   const [link, setLink] = useState("");
   const [subscription, setSubscription] = useState<{ url: string; events: CalendarEvent[] }>();
@@ -206,58 +189,38 @@ export function CalendarScreen({ lang, events }: { lang: Lang; events: CalendarE
     }
   }
 
-  const toggleReminder = (id: string) =>
-    setReminders((s) => {
-      const next = new Set(s);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-
   const byDay = useMemo(() => {
     const m: Record<string, CalendarEvent[]> = {};
-    for (const e of events) (m[e.date] ??= []).push(e);
+    if (!demo || !subscription) {
+      for (const e of events) (m[e.date] ??= []).push(e);
+    }
     for (const e of subscription?.events ?? []) (m[e.date] ??= []).push(e);
     for (const day of Object.values(m)) {
       day.sort((a, b) => (a.start ?? "").localeCompare(b.start ?? ""));
     }
     return m;
-  }, [events, subscription]);
+  }, [demo, events, subscription]);
+
+  const selectedEvents = dayDetails
+    ? (byDay[dayDetails.date] ?? []).filter(
+        (event) => !dayDetails.eventId || event.id === dayDetails.eventId,
+      )
+    : [];
 
   const weekStart = startOfWeek(cursor);
-  const weekDays = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
-  const monthFirst = new Date(cursor.getFullYear(), cursor.getMonth(), 1);
-  const gridStart = startOfWeek(monthFirst);
-  const monthLength = new Date(cursor.getFullYear(), cursor.getMonth() + 1, 0).getDate();
-  const leadingDays = (monthFirst.getDay() + 6) % 7;
-  const monthDays = Array.from({ length: Math.ceil((leadingDays + monthLength) / 7) * 7 }, (_, i) =>
-    addDays(gridStart, i),
-  );
-
-  const shift = (dir: number) =>
-    setCursor((d) =>
-      view === "week" ? addDays(d, dir * 7) : new Date(d.getFullYear(), d.getMonth() + dir, 1),
-    );
-
+  const shift = (dir: number) => setCursor((d) => addDays(d, dir * 7));
   const fmt = (d: Date, o: Intl.DateTimeFormatOptions) => d.toLocaleDateString(c.locale, o);
-  const heading =
-    view === "week"
-      ? `${c.weekShort} ${isoWeek(weekStart)} · ${fmt(weekStart, { day: "numeric", month: "short" })} – ${fmt(addDays(weekStart, 6), { day: "numeric", month: "short", year: "numeric" })}`
-      : fmt(monthFirst, { month: "long", year: "numeric" });
+  const heading = `${c.weekShort} ${isoWeek(weekStart)} · ${fmt(weekStart, { day: "numeric", month: "short" })} – ${fmt(addDays(weekStart, 6), { day: "numeric", month: "short", year: "numeric" })}`;
+
+  function openDay(trigger: HTMLButtonElement, date: string, eventId?: string) {
+    dayDetailsTrigger.current = trigger;
+    setDayDetails(eventId === undefined ? { date } : { date, eventId });
+  }
 
   return (
-    <section id="calendar" className="space-y-3">
-      <div>
-        <div className="flex items-center gap-2">
-          <h1 className="text-xl font-extrabold tracking-tight text-foreground">{c.title}</h1>
-          <span className="rounded-full bg-secondary px-2.5 py-0.5 text-[11px] font-semibold text-muted-foreground">
-            {c.example}
-          </span>
-        </div>
-        <p className="mt-1 text-sm text-muted-foreground">{c.intro}</p>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
+    <section id="calendar" className="flex h-full min-h-0 flex-col gap-1.5">
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+        <h1 className="mr-auto text-lg font-extrabold tracking-tight text-foreground">{c.title}</h1>
         <Dialog
           open={connectOpen}
           onOpenChange={(open) => {
@@ -412,7 +375,7 @@ export function CalendarScreen({ lang, events }: { lang: Lang; events: CalendarE
         </p>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-1.5">
         <div
           role="group"
           aria-label={c.title}
@@ -424,7 +387,7 @@ export function CalendarScreen({ lang, events }: { lang: Lang; events: CalendarE
               size="sm"
               variant={view === v ? "default" : "ghost"}
               aria-pressed={view === v}
-              className="h-10 rounded-full px-3 sm:px-4"
+              className="h-8 rounded-full px-3 sm:px-4"
               onClick={() => setView(v)}
             >
               {c[v]}
@@ -432,16 +395,10 @@ export function CalendarScreen({ lang, events }: { lang: Lang; events: CalendarE
           ))}
         </div>
         <div className="flex items-center gap-2">
-          {reminders.size > 0 && (
-            <span className="inline-flex items-center gap-1.5 rounded-full bg-primary-soft px-3 py-1 text-xs font-semibold text-primary">
-              <BellRing className="size-3.5" />
-              {reminders.size} {c.remindersSet}
-            </span>
-          )}
           <Button
             size="sm"
             variant="outline"
-            className="h-10 rounded-full"
+            className="h-8 rounded-full"
             onClick={() => {
               setCursor(new Date());
             }}
@@ -451,7 +408,7 @@ export function CalendarScreen({ lang, events }: { lang: Lang; events: CalendarE
         </div>
       </div>
 
-      <div className="flex flex-wrap gap-x-3 gap-y-1.5">
+      <div className="flex shrink-0 flex-wrap gap-x-2.5 gap-y-0.5 [@media(max-height:480px)]:hidden">
         {(Object.keys(kindStyle) as CalendarKind[]).map((k) => (
           <span
             key={k}
@@ -465,302 +422,610 @@ export function CalendarScreen({ lang, events }: { lang: Lang; events: CalendarE
 
       <div
         className={cn(
-          "rounded-2xl border border-border bg-card shadow-sm",
-          view === "week" ? "p-2 sm:p-3" : "py-2",
+          "flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-sm",
+          view === "week" && "p-1",
         )}
       >
-        <div
-          className={cn("mb-2 flex items-center justify-between gap-2", view === "month" && "px-2")}
-        >
-          <Button
-            size="icon"
-            variant="ghost"
-            className="size-11 rounded-full sm:size-9"
-            aria-label={c.prev}
-            onClick={() => shift(-1)}
-          >
-            <ChevronLeft className="size-4" />
-          </Button>
-          <p className="text-center text-sm font-bold capitalize text-foreground">{heading}</p>
-          <Button
-            size="icon"
-            variant="ghost"
-            className="size-11 rounded-full sm:size-9"
-            aria-label={c.next}
-            onClick={() => shift(1)}
-          >
-            <ChevronRight className="size-4" />
-          </Button>
-        </div>
-
         {view === "week" ? (
-          <ol className="divide-y divide-border">
-            {weekDays.map((d) => {
-              const key = toKey(d);
-              const list = byDay[key] ?? [];
-              return (
-                <li key={key} className="flex gap-2 py-2 sm:gap-3">
-                  <div
-                    className={cn(
-                      "flex w-10 shrink-0 flex-col items-center rounded-lg py-1",
-                      key === todayKey ? "bg-primary text-primary-foreground" : "text-foreground",
-                    )}
-                  >
-                    <span className="text-[10px] font-semibold uppercase opacity-80">
-                      {c.days[(d.getDay() + 6) % 7]}
-                    </span>
-                    <span className="text-base font-extrabold leading-tight">{d.getDate()}</span>
-                  </div>
-                  <div className="min-w-0 flex-1 space-y-1.5">
-                    {list.length === 0 ? (
-                      <p className="pt-1 text-xs text-muted-foreground">{c.nothing}</p>
-                    ) : (
-                      list.map((e) => (
-                        <EventItem
-                          key={e.id}
-                          e={e}
-                          c={c}
-                          reminded={reminders.has(e.id)}
-                          onToggleReminder={() => toggleReminder(e.id)}
-                        />
-                      ))
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ol>
-        ) : (
           <>
-            <div className="grid grid-cols-7 text-center text-[10px] font-bold uppercase text-muted-foreground sm:text-xs">
-              {c.days.map((day) => (
-                <span key={day} className="py-2">
-                  <span className="sm:hidden" aria-hidden="true">
-                    {day.slice(0, 1)}
-                  </span>
-                  <span className="sr-only sm:not-sr-only">{day}</span>
-                </span>
-              ))}
+            <div className="flex shrink-0 items-center justify-between gap-1">
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-8 rounded-full"
+                aria-label={c.prev}
+                onClick={() => shift(-1)}
+              >
+                <ChevronLeft className="size-4" />
+              </Button>
+              <p className="text-center text-sm font-bold capitalize text-foreground">{heading}</p>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-8 rounded-full"
+                aria-label={c.next}
+                onClick={() => shift(1)}
+              >
+                <ChevronRight className="size-4" />
+              </Button>
             </div>
-            <ol className="grid grid-cols-7">
-              {monthDays.map((date) => {
+
+            <WeekScroller
+              weekStart={weekStart}
+              todayKey={todayKey}
+              byDay={byDay}
+              c={c}
+              onOpenDay={openDay}
+              onShift={shift}
+            />
+          </>
+        ) : (
+          <MonthTimeline
+            key={cursor.getTime()}
+            cursor={cursor}
+            todayKey={todayKey}
+            byDay={byDay}
+            c={c}
+            onOpenDay={openDay}
+          />
+        )}
+      </div>
+      <Dialog
+        open={Boolean(dayDetails)}
+        onOpenChange={(open) => {
+          if (!open) setDayDetails(undefined);
+        }}
+      >
+        {dayDetails && (
+          <DialogContent
+            aria-describedby={undefined}
+            className="max-h-[calc(100dvh-2rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] w-[calc(100%-2rem)] grid-rows-[auto_minmax(0,1fr)] gap-0 overflow-hidden rounded-2xl p-0"
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              dayDetailsTrigger.current?.focus();
+            }}
+          >
+            <DialogTitle className="border-b border-border px-4 py-4 pr-11 capitalize sm:px-5 sm:pr-11">
+              {fmt(fromKey(dayDetails.date), {
+                weekday: "long",
+                day: "numeric",
+                month: "long",
+              })}
+            </DialogTitle>
+            <ul className="min-h-0 space-y-1.5 overflow-y-auto overscroll-contain p-3 sm:p-4">
+              {selectedEvents.map((event) => (
+                <li key={event.id}>
+                  <EventItem e={event} c={c} expanded={selectedEvents.length === 1} />
+                </li>
+              ))}
+            </ul>
+          </DialogContent>
+        )}
+      </Dialog>
+    </section>
+  );
+}
+
+function MonthTimeline({
+  cursor,
+  todayKey,
+  byDay,
+  c,
+  onOpenDay,
+}: {
+  cursor: Date;
+  todayKey: string;
+  byDay: Record<string, CalendarEvent[]>;
+  c: (typeof copy)[Lang];
+  onOpenDay: (trigger: HTMLButtonElement, date: string, eventId?: string) => void;
+}) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const weekdays = useRef<HTMLDivElement>(null);
+  const initialMonth = useRef<HTMLElement>(null);
+  const prepend = useRef<{ month: HTMLElement; offset: number; top: number }>(null);
+  const [{ first, last }, setRange] = useState({ first: -2, last: 2 });
+
+  useLayoutEffect(() => {
+    const scroller = viewport.current;
+    if (scroller && initialMonth.current && weekdays.current) {
+      scroller.scrollTop = initialMonth.current.offsetTop - weekdays.current.offsetHeight;
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    const scroller = viewport.current;
+    if (scroller && prepend.current) {
+      const { month, offset, top } = prepend.current;
+      prepend.current = null;
+      scroller.scrollTop = top + month.offsetTop - offset;
+    }
+  }, [first]);
+
+  function extendRange(scroller: HTMLDivElement) {
+    const { scrollTop, scrollHeight, clientHeight } = scroller;
+    const firstMonth = scroller.querySelector("section");
+    if (scrollTop < clientHeight && !prepend.current && firstMonth) {
+      prepend.current = { month: firstMonth, offset: firstMonth.offsetTop, top: scrollTop };
+      setRange((range) => ({ ...range, first: range.first - 3 }));
+    } else if (scrollHeight - scrollTop - clientHeight < clientHeight) {
+      setRange((range) => ({ ...range, last: Math.max(range.last, last + 3) }));
+    }
+  }
+
+  function scrollToMonth(trigger: HTMLButtonElement, direction: number) {
+    const section = trigger.closest("section");
+    const target = direction < 0 ? section?.previousElementSibling : section?.nextElementSibling;
+    if (target instanceof HTMLElement && target.tagName === "SECTION" && weekdays.current) {
+      viewport.current?.scrollTo({ top: target.offsetTop - weekdays.current.offsetHeight });
+      target.querySelectorAll("button")[direction < 0 ? 0 : 1]?.focus({ preventScroll: true });
+    }
+  }
+
+  return (
+    <div
+      ref={viewport}
+      role="region"
+      aria-label={c.month}
+      tabIndex={0}
+      onScroll={(event) => extendRange(event.currentTarget)}
+      className="relative min-h-0 flex-1 snap-y snap-mandatory overflow-y-auto overscroll-contain scroll-pt-6 [overflow-anchor:none] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+    >
+      <div
+        ref={weekdays}
+        className="sticky top-0 z-20 grid h-6 grid-cols-7 items-center border-b border-border bg-card text-center text-[10px] font-bold uppercase text-muted-foreground sm:text-xs"
+      >
+        {c.days.map((day) => (
+          <span key={day}>
+            <span className="sm:hidden" aria-hidden="true">
+              {day.slice(0, 1)}
+            </span>
+            <span className="sr-only sm:not-sr-only">{day}</span>
+          </span>
+        ))}
+      </div>
+      {Array.from({ length: last - first + 1 }, (_, index) => {
+        const offset = first + index;
+        const month = new Date(cursor.getFullYear(), cursor.getMonth() + offset, 1);
+        const leadingDays = (month.getDay() + 6) % 7;
+        const monthLength = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
+        const monthDays = Array.from({ length: monthLength }, (_, day) => addDays(month, day));
+
+        return (
+          <section
+            key={offset}
+            ref={offset === 0 ? initialMonth : undefined}
+            className="flex h-[calc(100%-1.5rem)] snap-start flex-col"
+          >
+            <div className="flex shrink-0 items-center justify-between border-b border-border">
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-8"
+                aria-label={c.prev}
+                onClick={(event) => scrollToMonth(event.currentTarget, -1)}
+              >
+                <ChevronLeft className="size-4" />
+              </Button>
+              <h2 className="text-sm font-bold capitalize">
+                {month.toLocaleDateString(c.locale, { month: "long", year: "numeric" })}
+              </h2>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="size-8"
+                aria-label={c.next}
+                onClick={(event) => scrollToMonth(event.currentTarget, 1)}
+              >
+                <ChevronRight className="size-4" />
+              </Button>
+            </div>
+            <ol className="grid min-h-0 flex-1 auto-rows-fr grid-cols-7">
+              {monthDays.map((date, index) => {
                 const key = toKey(date);
-                const inMonth = date.getMonth() === monthFirst.getMonth();
-                const events = inMonth ? (byDay[key] ?? []) : [];
-                const extraCount = events.length - 3;
+                const events = byDay[key] ?? [];
+                const extraCount = events.length - 1;
                 return (
                   <li
                     key={key}
-                    className="min-h-26 min-w-0 border-t border-border px-0.5 py-1.5 sm:min-h-28 sm:px-1.5 sm:py-2"
+                    style={index === 0 ? { gridColumnStart: leadingDays + 1 } : undefined}
+                    className="@container-size min-h-0 min-w-0 overflow-hidden border-t border-border px-0.5 sm:px-1"
                   >
-                    {inMonth && (
-                      <>
-                        <time
-                          dateTime={key}
-                          aria-current={key === todayKey ? "date" : undefined}
-                          className="mb-1.5 flex justify-center"
-                        >
-                          <span className="sr-only">
-                            {fmt(date, { weekday: "long", day: "numeric", month: "long" })}
-                          </span>
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              "grid size-6 place-items-center rounded-full text-sm font-bold sm:size-8 sm:text-base",
-                              key === todayKey
-                                ? "bg-primary text-primary-foreground"
-                                : (date.getDay() === 0 || date.getDay() === 6) &&
-                                    "text-muted-foreground",
-                            )}
-                          >
-                            {date.getDate()}
-                          </span>
-                        </time>
-                        <div className="space-y-0.5">
-                          {events.slice(0, 3).map((event) => (
-                            <button
-                              key={event.id}
-                              type="button"
-                              title={event.title}
-                              onClick={(click) => {
-                                monthDetailsTrigger.current = click.currentTarget;
-                                setMonthDetails({ date: key, eventId: event.id });
-                              }}
-                              className={cn(
-                                "block min-h-6 w-full touch-manipulation truncate rounded-sm px-0.5 py-0.5 text-left text-[10px] font-semibold leading-tight hover:brightness-95 focus-visible:outline-2 focus-visible:outline-ring sm:rounded-md sm:px-1.5 sm:text-xs",
-                                event.kind
-                                  ? kindStyle[event.kind].chip
-                                  : "bg-secondary text-foreground",
-                              )}
-                            >
-                              <span className="hidden sm:inline">
-                                {event.start ? `${event.start} ` : ""}
-                              </span>
-                              {event.title}
-                            </button>
-                          ))}
-                          {extraCount > 0 && (
-                            <button
-                              type="button"
-                              aria-label={c.moreEvents(extraCount)}
-                              onClick={(click) => {
-                                monthDetailsTrigger.current = click.currentTarget;
-                                setMonthDetails({ date: key });
-                              }}
-                              className="block min-h-6 w-full touch-manipulation rounded-sm text-center text-[10px] font-semibold text-muted-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring sm:text-xs"
-                            >
-                              +{extraCount}
-                            </button>
+                    <time
+                      dateTime={key}
+                      aria-current={key === todayKey ? "date" : undefined}
+                      className="flex justify-center"
+                    >
+                      <span className="sr-only">
+                        {date.toLocaleDateString(c.locale, {
+                          weekday: "long",
+                          day: "numeric",
+                          month: "long",
+                        })}
+                      </span>
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "relative grid size-5 place-items-center rounded-full text-xs font-bold enabled:hover:bg-secondary enabled:focus-visible:outline-2 enabled:focus-visible:outline-ring sm:size-6 sm:text-sm",
+                          key === todayKey
+                            ? "bg-primary text-primary-foreground"
+                            : (date.getDay() === 0 || date.getDay() === 6) &&
+                                "text-muted-foreground",
+                        )}
+                      >
+                        {date.getDate()}
+                      </span>
+                    </time>
+                    <div className="[@container_(max-height:3.5rem)]:hidden">
+                      {events.slice(0, 1).map((event) => (
+                        <button
+                          key={event.id}
+                          type="button"
+                          title={event.title}
+                          onClick={(click) => onOpenDay(click.currentTarget, key, event.id)}
+                          className={cn(
+                            "block min-h-4 w-full touch-manipulation truncate rounded-sm px-0.5 py-0.5 text-left text-[10px] font-semibold leading-tight hover:brightness-95 focus-visible:outline-2 focus-visible:outline-ring sm:rounded-md sm:px-1.5 sm:text-xs",
+                            event.kind
+                              ? kindStyle[event.kind].chip
+                              : "bg-secondary text-foreground",
                           )}
-                        </div>
-                      </>
-                    )}
+                        >
+                          <span className="hidden sm:inline">
+                            {event.start ? `${event.start} ` : ""}
+                          </span>
+                          {event.title}
+                        </button>
+                      ))}
+                      {extraCount > 0 && (
+                        <button
+                          type="button"
+                          aria-label={c.moreEvents(extraCount)}
+                          onClick={(click) => onOpenDay(click.currentTarget, key)}
+                          className="block min-h-4 w-full touch-manipulation rounded-sm text-center text-[10px] font-semibold text-muted-foreground hover:bg-secondary focus-visible:outline-2 focus-visible:outline-ring sm:text-xs"
+                        >
+                          +{extraCount}
+                        </button>
+                      )}
+                    </div>
                   </li>
                 );
               })}
             </ol>
-            <Dialog
-              open={Boolean(monthDetails)}
-              onOpenChange={(open) => {
-                if (!open) setMonthDetails(undefined);
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+const minutes = (clock: string) => {
+  const [hour = 0, minute = 0] = clock.split(":").map(Number);
+  return hour * 60 + minute;
+};
+
+function positionEvents(events: CalendarEvent[]) {
+  const timed = events
+    .filter((event) => event.start || event.end)
+    .map((event) => {
+      const start = event.start ? minutes(event.start) : 0;
+      const end = event.end ? minutes(event.end) : start + 60;
+      return { event, start, end: Math.min(1440, Math.max(start + 20, end)) };
+    })
+    .sort((a, b) => a.start - b.start);
+
+  // Each group of overlapping events shares the available column width.
+  const groups: { events: ((typeof timed)[number] & { lane: number })[]; ends: number[] }[] = [];
+  let group: (typeof groups)[number] | undefined;
+  let groupEnd = 0;
+  for (const slot of timed) {
+    if (!group || slot.start >= groupEnd) {
+      group = { events: [], ends: [] };
+      groups.push(group);
+      groupEnd = 0;
+    }
+    const freeLane = group.ends.findIndex((end) => end <= slot.start);
+    const lane = freeLane === -1 ? group.ends.length : freeLane;
+    group.ends[lane] = slot.end;
+    group.events.push({ ...slot, lane });
+    groupEnd = Math.max(groupEnd, slot.end);
+  }
+  return groups.flatMap(({ events, ends }) =>
+    events.map((slot) => ({ ...slot, lanes: ends.length })),
+  );
+}
+
+function WeekScroller({
+  weekStart,
+  onShift,
+  ...timelineProps
+}: Omit<Parameters<typeof WeekTimeline>[0], "days"> & {
+  weekStart: Date;
+  onShift: (direction: number) => void;
+}) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const settleTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const weekKey = toKey(weekStart);
+
+  useLayoutEffect(() => {
+    const scroller = viewport.current;
+    if (!scroller) return;
+
+    // Recenter after navigation and when a previously hidden Calendar tab becomes visible.
+    function center() {
+      if (!scroller) return;
+      clearTimeout(settleTimer.current);
+      scroller.scrollLeft = scroller.clientWidth;
+    }
+
+    center();
+    const observer = new ResizeObserver(center);
+    observer.observe(scroller);
+    return () => {
+      observer.disconnect();
+      clearTimeout(settleTimer.current);
+    };
+  }, [weekKey]);
+
+  return (
+    <div
+      ref={viewport}
+      className="flex min-h-0 flex-1 snap-x snap-mandatory overflow-x-auto overflow-y-hidden overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+      onScroll={(event) => {
+        const scroller = event.currentTarget;
+        clearTimeout(settleTimer.current);
+        settleTimer.current = setTimeout(() => {
+          const width = scroller.clientWidth;
+          if (!width) return;
+          if (scroller.scrollLeft <= 1) onShift(-1);
+          else if (scroller.scrollLeft >= scroller.scrollWidth - width - 1) onShift(1);
+        }, 120);
+      }}
+    >
+      {[-1, 0, 1].map((offset) => (
+        <div key={offset} inert={offset !== 0} className="flex min-h-0 w-full shrink-0 snap-start">
+          <WeekTimeline
+            {...timelineProps}
+            days={Array.from({ length: 7 }, (_, day) => addDays(weekStart, offset * 7 + day))}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function WeekTimeline({
+  days,
+  todayKey,
+  byDay,
+  c,
+  onOpenDay,
+}: {
+  days: Date[];
+  todayKey: string;
+  byDay: Record<string, CalendarEvent[]>;
+  c: (typeof copy)[Lang];
+  onOpenDay: (trigger: HTMLButtonElement, date: string, eventId?: string) => void;
+}) {
+  const columns = days.map((date) => {
+    const key = toKey(date);
+    const events = byDay[key] ?? [];
+    return {
+      date,
+      key,
+      allDay: events.filter((event) => !event.start && !event.end),
+      timed: positionEvents(events),
+    };
+  });
+  const slots = columns.flatMap((column) => column.timed);
+  const startHour = Math.floor(Math.min(7 * 60, ...slots.map((slot) => slot.start)) / 60);
+  const endHour = Math.ceil(Math.max(22 * 60, ...slots.map((slot) => slot.end)) / 60);
+  const hours = Array.from({ length: endHour - startHour }, (_, index) => startHour + index);
+  const duration = hours.length * 60;
+  const showAllDay = columns.some((column) => column.allDay.length > 0);
+
+  const hourRows = { gridTemplateRows: `repeat(${hours.length}, minmax(0, 1fr))` };
+
+  return (
+    <div
+      role="region"
+      aria-label={c.week}
+      className="grid min-h-0 flex-1 grid-cols-[1.75rem_repeat(7,minmax(0,1fr))] grid-rows-[auto_minmax(0,1fr)] overflow-hidden rounded-lg border border-border sm:grid-cols-[2.75rem_repeat(7,minmax(0,1fr))]"
+    >
+      <div className="flex items-end justify-end border-b border-border px-0.5 text-right text-[8px] leading-tight text-muted-foreground sm:text-[10px]">
+        {showAllDay && c.allDay}
+      </div>
+      {columns.map(({ date, key, allDay }, index) => (
+        <div key={key} className="min-w-0 border-b border-l border-border">
+          <button
+            type="button"
+            disabled={!byDay[key]?.length}
+            aria-current={key === todayKey ? "date" : undefined}
+            aria-label={date.toLocaleDateString(c.locale, {
+              weekday: "long",
+              day: "numeric",
+              month: "long",
+            })}
+            onClick={(event) => onOpenDay(event.currentTarget, key)}
+            className={cn(
+              "flex min-h-7 w-full items-center justify-center gap-0.5 px-0.5 text-[10px] font-bold enabled:hover:bg-secondary enabled:focus-visible:outline-2 enabled:focus-visible:-outline-offset-2 enabled:focus-visible:outline-ring sm:gap-1 sm:text-xs",
+              key === todayKey && "bg-primary-soft text-primary",
+            )}
+          >
+            <span className="sm:hidden">{c.days[index]?.slice(0, 1)}</span>
+            <span className="hidden sm:inline">{c.days[index]}</span>
+            {date.getDate()}
+            {!!byDay[key]?.length && (
+              <span aria-hidden="true" className="size-1 shrink-0 rounded-full bg-current" />
+            )}
+          </button>
+          {allDay.slice(0, 1).map((event) => (
+            <button
+              key={event.id}
+              type="button"
+              onClick={(click) =>
+                onOpenDay(click.currentTarget, key, allDay.length === 1 ? event.id : undefined)
+              }
+              className={cn(
+                "block h-4 w-full truncate border-t border-border px-0.5 text-left text-[9px] font-semibold focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring sm:text-xs",
+                event.kind ? kindStyle[event.kind].chip : "bg-secondary text-foreground",
+              )}
+              title={allDay.length > 1 ? c.moreEvents(allDay.length) : event.title}
+            >
+              {allDay.length > 1 ? `+${allDay.length}` : event.title}
+            </button>
+          ))}
+        </div>
+      ))}
+      <div className="grid bg-card" style={hourRows}>
+        {hours.map((hour, index) => (
+          <div
+            key={hour}
+            className="overflow-hidden border-b border-border/60 pr-0.5 text-right text-[8px] leading-none text-muted-foreground tabular-nums sm:pr-1 sm:text-[10px]"
+          >
+            <span className={index % 2 === 0 ? undefined : "[@media(max-height:650px)]:hidden"}>
+              {pad(hour)}:00
+            </span>
+          </div>
+        ))}
+      </div>
+      {columns.map(({ key, timed }) => (
+        <div
+          key={key}
+          className={cn("relative border-l border-border", key === todayKey && "bg-primary/5")}
+        >
+          <div aria-hidden="true" className="absolute inset-0 grid" style={hourRows}>
+            {hours.map((hour) => (
+              <div key={hour} className="border-b border-border/60" />
+            ))}
+          </div>
+          {timed.map(({ event, start, end, lane, lanes }) => (
+            <div
+              key={event.id}
+              className="absolute px-0.5"
+              style={{
+                top: `${((start - startHour * 60) / duration) * 100}%`,
+                height: `${((end - start) / duration) * 100}%`,
+                left: `${(lane / lanes) * 100}%`,
+                width: `${100 / lanes}%`,
               }}
             >
-              {monthDetails && (
-                <DialogContent
-                  aria-describedby={undefined}
-                  className="max-h-[calc(100dvh-2rem-env(safe-area-inset-top)-env(safe-area-inset-bottom))] w-[calc(100%-2rem)] overflow-y-auto overscroll-contain rounded-2xl p-4 sm:p-6"
-                  onCloseAutoFocus={(event) => {
-                    event.preventDefault();
-                    monthDetailsTrigger.current?.focus();
-                  }}
-                >
-                  <DialogTitle className="pr-6 capitalize">
-                    {fmt(fromKey(monthDetails.date), {
-                      weekday: "long",
-                      day: "numeric",
-                      month: "long",
-                    })}
-                  </DialogTitle>
-                  <div className="space-y-2">
-                    {byDay[monthDetails.date]
-                      ?.filter(
-                        (event) => !monthDetails.eventId || event.id === monthDetails.eventId,
-                      )
-                      .map((event) => (
-                        <EventItem
-                          key={event.id}
-                          e={event}
-                          c={c}
-                          reminded={reminders.has(event.id)}
-                          onToggleReminder={() => toggleReminder(event.id)}
-                        />
-                      ))}
-                  </div>
-                </DialogContent>
-              )}
-            </Dialog>
-          </>
-        )}
-      </div>
-    </section>
+              <button
+                type="button"
+                onClick={(click) => onOpenDay(click.currentTarget, key, event.id)}
+                title={event.title}
+                className={cn(
+                  "flex h-full w-full flex-col items-start overflow-hidden rounded-sm border-l-2 px-0.5 text-left text-[9px] leading-none sm:px-1 sm:text-xs font-semibold hover:brightness-95 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+                  event.kind ? kindStyle[event.kind].chip : "bg-secondary text-foreground",
+                )}
+              >
+                <span className="w-full truncate">{event.title}</span>
+                {end - start >= 60 && (
+                  <span className="max-w-full truncate text-[10px] font-medium">
+                    {event.start ?? "00:00"}
+                    {event.end && `–${event.end}`}
+                  </span>
+                )}
+              </button>
+            </div>
+          ))}
+        </div>
+      ))}
+    </div>
   );
 }
 
 function EventItem({
   e,
   c,
-  reminded,
-  onToggleReminder,
+  expanded,
 }: {
   e: CalendarEvent;
   c: (typeof copy)[Lang];
-  reminded: boolean;
-  onToggleReminder: () => void;
+  expanded: boolean;
 }) {
   const mapsHref = e.location ? mapsUrl(e.location) : undefined;
-  const body = (
-    <>
-      <div className="flex flex-wrap items-center gap-1.5">
+  const description = e.description?.trim().replace(/\n(?:[^\S\n]*\n){2,}/g, "\n\n");
+  const hasDetails = Boolean(description || e.href || mapsHref);
+  const time = e.start && e.end ? `${e.start}–${e.end}` : (e.start ?? e.end ?? c.allDay);
+  const heading = (
+    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+      <span className="flex flex-wrap items-center gap-x-1.5 text-[11px] font-medium text-muted-foreground">
+        <span className="font-semibold tabular-nums">{time}</span>
         {e.kind && (
           <span
             className={cn(
-              "rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide",
+              "rounded-full px-1.5 py-0.5 text-[10px] font-semibold",
               kindStyle[e.kind].chip,
             )}
           >
             {c.kinds[e.kind]}
           </span>
         )}
-        <span className="text-xs font-semibold text-muted-foreground">
-          {e.start && e.end ? `${e.start}–${e.end}` : (e.start ?? e.end ?? c.allDay)}
+        {e.code && <span>{e.code}</span>}
+      </span>
+      <span className="wrap-anywhere text-sm leading-snug font-semibold text-foreground">
+        {e.title}
+      </span>
+      {(e.room || e.location) && (
+        <span className="flex items-start gap-1 wrap-anywhere text-xs text-muted-foreground">
+          <MapPin className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
+          {e.room ?? e.location}
         </span>
-        {e.code && <span className="text-xs text-muted-foreground">· {e.code}</span>}
-        {reminded && (
-          <span className="inline-flex items-center gap-1 rounded-full bg-primary-soft px-2 py-0.5 text-[10px] font-bold text-primary">
-            <BellRing className="size-3" /> {c.reminderOn}
-          </span>
-        )}
-        <button
-          type="button"
-          onClick={onToggleReminder}
-          aria-pressed={reminded}
-          aria-label={reminded ? c.removeReminder : c.setReminder}
-          title={reminded ? c.removeReminder : c.setReminder}
-          className={cn(
-            "ml-auto inline-flex size-10 shrink-0 items-center sm:size-8 justify-center rounded-full transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            reminded
-              ? "bg-primary text-primary-foreground"
-              : "text-muted-foreground hover:bg-secondary hover:text-foreground",
-          )}
-        >
-          {reminded ? <BellRing className="size-3.5" /> : <Bell className="size-3.5" />}
-        </button>
-      </div>
-      <p className="mt-0.5 text-[13px] font-semibold leading-snug text-foreground">{e.title}</p>
-      {e.description && (
-        <p className="mt-0.5 whitespace-pre-wrap break-words text-xs text-muted-foreground">
-          {e.description}
-        </p>
       )}
-      {e.room && (
-        <p className="mt-0.5 flex items-center gap-1 text-xs text-muted-foreground">
-          <MapPin className="size-3" /> {e.room}
-        </p>
-      )}
-      {(e.href || mapsHref) && (
-        <div className="flex flex-wrap gap-x-3">
-          {e.href && (
-            <a
-              href={e.href}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex min-h-10 items-center gap-1 text-xs font-bold text-primary hover:underline"
-            >
-              {c.open} {new URL(e.href).hostname.replace("www.", "")}
-              <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
-            </a>
-          )}
-          {mapsHref && (
-            <a
-              href={mapsHref}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex min-h-10 items-center gap-1 text-xs font-bold text-primary hover:underline"
-            >
-              {c.openMaps}
-              <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
-            </a>
-          )}
-        </div>
-      )}
-    </>
+    </span>
   );
-  const cls = cn("block min-w-0 wrap-anywhere rounded-xl border-l-4 bg-secondary/50 px-3 py-1.5", {
-    "border-primary": e.kind === "lecture",
-    "border-success": e.kind === "seminar",
-    "border-destructive": e.kind === "exam",
-    "border-warning": e.kind === "application",
-    "border-foreground": e.kind === "registration",
-  });
-  return <div className={cls}>{body}</div>;
+  const card = "rounded-lg border border-border bg-card";
+  const row = "flex min-w-0 items-center gap-2 px-3 py-2";
+  if (!hasDetails) {
+    return <div className={cn(card, row)}>{heading}</div>;
+  }
+
+  return (
+    <details name="calendar-day-event" open={expanded} className={cn("group", card)}>
+      <summary
+        className={cn(
+          "cursor-pointer list-none rounded-lg marker:content-none [&::-webkit-details-marker]:hidden hover:bg-secondary/50 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+          row,
+        )}
+      >
+        {heading}
+        <ChevronDown
+          className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
+          aria-hidden="true"
+        />
+      </summary>
+      <div className="border-t border-border px-3 py-2">
+        {description && (
+          <p className="wrap-anywhere whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
+            {description}
+          </p>
+        )}
+        {(e.href || mapsHref) && (
+          <div className="flex flex-wrap gap-x-3">
+            {e.href && (
+              <a
+                href={e.href}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-10 items-center gap-1 text-xs font-bold text-primary hover:underline"
+              >
+                {c.open} {new URL(e.href).hostname.replace("www.", "")}
+                <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
+              </a>
+            )}
+            {mapsHref && (
+              <a
+                href={mapsHref}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex min-h-10 items-center gap-1 text-xs font-bold text-primary hover:underline"
+              >
+                {c.openMaps}
+                <ExternalLink className="size-3 shrink-0" aria-hidden="true" />
+              </a>
+            )}
+          </div>
+        )}
+      </div>
+    </details>
+  );
 }
