@@ -1,10 +1,28 @@
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { getKthPlan, getKthProgrammes, getKthProgrammeTerms } from "@/lib/kth-api";
+import { cn } from "@/lib/utils";
 import { kthSyllabusUrl } from "@/lib/kth-programmes";
 import { useQuery } from "@tanstack/react-query";
-import type { Dispatch, SetStateAction } from "react";
+import { useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type { Lang, ProgressCopy } from "@/lib/copy";
-import type { PlanCourse, ProgrammePlan } from "@/lib/kth";
-import { ExternalLink, Info } from "lucide-react";
+import { plannedCredits, type PlanCourse, type ProgrammePlan } from "@/lib/kth";
+import { ChevronRight, ExternalLink, Info } from "lucide-react";
+
+const studyPeriods = ["P1", "P2", "P3", "P4"];
+const courseKey = (course: PlanCourse) =>
+  JSON.stringify([course.code, course.kind, course.applicationCode]);
+
+function groupCourses(courses: PlanCourse[]) {
+  const groups = new Map<string, PlanCourse[]>();
+  for (const course of courses) {
+    const key = courseKey(course);
+    const group = groups.get(key) ?? [];
+    group.push(course);
+    groups.set(key, group);
+  }
+  return [...groups.values()];
+}
 
 export const degreeLabels: Record<string, Record<Lang, string>> = {
   TARKU: { en: "Architecture", sv: "Arkitekt" },
@@ -82,7 +100,11 @@ export function PlanScreen({
   selection: ProgrammeSelection;
   setSelection: Dispatch<SetStateAction<ProgrammeSelection>>;
 }) {
-  const { degree, school, programme: selectedProgramme, cohort } = selection;
+  const [browserOpen, setBrowserOpen] = useState(false);
+  const [draft, setDraft] = useState(selection);
+  const { degree, school } = draft;
+  const draftCode = draft.programme?.code ?? "";
+  const { programme: selectedProgramme } = selection;
   const code = selectedProgramme?.code ?? "";
   const catalogue = useQuery({
     queryKey: ["kth-programmes"],
@@ -101,13 +123,16 @@ export function PlanScreen({
   const nameOf = (programme: NonNullable<ProgrammeSelection["programme"]>) =>
     (lang === "sv" ? programme.titleSv : programme.title) || programme.title;
 
-  const cohorts = useQuery({
-    queryKey: ["kth-programme-terms", code],
-    queryFn: () => getKthProgrammeTerms({ data: code }),
-    enabled: Boolean(code),
+  const cohortsQuery = (programmeCode: string) => ({
+    queryKey: ["kth-programme-terms", programmeCode],
+    queryFn: () => getKthProgrammeTerms({ data: programmeCode }),
+    enabled: Boolean(programmeCode),
     staleTime: 12 * 60 * 60 * 1000,
   });
-  const term = cohort || cohorts.data?.[0] || "";
+  const cohorts = useQuery(cohortsQuery(code));
+  const draftCohorts = useQuery(cohortsQuery(draftCode));
+  // No cohort chosen: show the latest plan, but the profile shows no admission year.
+  const term = selection.cohort || cohorts.data?.[0] || "";
   const selectedPlan = useQuery({
     queryKey: ["kth-programme-structure", code, term],
     queryFn: () => getKthPlan({ data: { programmeCode: code, term, includeDetails: false } }),
@@ -126,35 +151,14 @@ export function PlanScreen({
     { label: t.springSemester, season: "Spring", periods: ["P3", "P4"] },
   ];
   const registered = new Set(myCodes);
+  const [details, setDetails] = useState<{ title: string; courses: PlanCourse[] }>();
+  const detailsTrigger = useRef<HTMLButtonElement>(null);
+  const credits = (value: number) =>
+    `${value.toLocaleString(lang, { maximumFractionDigits: 2 })} ${t.ectsUnit}`;
 
-  function renderCourseGroups(courses: PlanCourse[]) {
-    return (["mandatory", "elective"] as const).map((kind) => {
-      const group = courses.filter((course) => course.kind === kind);
-      if (!group.length) return null;
-
-      return (
-        <div key={kind}>
-          <h5
-            className={`mb-1 text-xs font-bold ${kind === "mandatory" ? "text-primary" : "text-success"}`}
-          >
-            {kind === "mandatory" ? t.mandatoryCourses : t.electiveOptions}
-          </h5>
-          <ul className="space-y-1">
-            {group.map((course) => (
-              <li key={`${course.code}-${course.applicationCode}`}>
-                <PlanCourseCard
-                  course={course}
-                  t={t}
-                  lang={lang}
-                  mine={registered.has(course.code)}
-                  demo={demo && !code}
-                />
-              </li>
-            ))}
-          </ul>
-        </div>
-      );
-    });
+  function openDetails(trigger: HTMLButtonElement, title: string, courses: PlanCourse[]) {
+    detailsTrigger.current = trigger;
+    setDetails({ title, courses });
   }
 
   return (
@@ -168,6 +172,33 @@ export function PlanScreen({
             <span className="rounded-lg bg-primary px-2.5 py-1 text-xs font-extrabold text-primary-foreground">
               {code || programmeCode}
             </span>
+          )}
+          {plan && plan.notes.length > 0 && (
+            <Dialog>
+              <DialogTrigger asChild>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="ml-auto rounded-full text-primary"
+                  aria-label={t.programmeNotes}
+                >
+                  <Info className="size-4" aria-hidden="true" />
+                  Info
+                </Button>
+              </DialogTrigger>
+              <DialogContent
+                aria-describedby={undefined}
+                className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] overflow-y-auto overscroll-contain rounded-2xl p-4 sm:p-6"
+              >
+                <DialogTitle className="pr-8 leading-snug">{t.programmeNotes}</DialogTitle>
+                <ul className="space-y-2 text-sm leading-relaxed text-muted-foreground">
+                  {plan.notes.map((note) => (
+                    <li key={note}>{note}</li>
+                  ))}
+                </ul>
+              </DialogContent>
+            </Dialog>
           )}
         </div>
         <h1 className="mt-2 font-display text-2xl leading-tight font-bold wrap-anywhere md:text-3xl">
@@ -190,101 +221,141 @@ export function PlanScreen({
             className="mt-1 inline-flex min-h-10 items-center gap-1.5 text-sm font-semibold text-primary hover:underline"
           >
             {t.officialSyllabus}
-            {code && term ? ` · ${term.slice(0, 4)}` : ""}
+            {code && term
+              ? ` · ${term.endsWith("2") ? t.autumnSemester : t.springSemester} ${term.slice(0, 4)}`
+              : ""}
             <ExternalLink className="size-4" aria-hidden="true" />
           </a>
         )}
       </header>
 
-      <section className="space-y-2 rounded-xl border border-border bg-card p-3 shadow-card">
-        <h2 className="text-sm font-bold">{t.browseKthProgrammes}</h2>
-        <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-          <ProgrammeSelect
-            label={t.degreeType}
-            value={degree}
-            placeholder={t.chooseDegree}
-            disabled={!catalogue.data}
-            onChange={(value) => setSelection({ ...emptyProgrammeSelection, degree: value })}
+      <Dialog
+        open={browserOpen}
+        onOpenChange={(open) => {
+          if (open) setDraft(selection);
+          setBrowserOpen(open);
+        }}
+      >
+        <DialogTrigger asChild>
+          <Button type="button" variant="outline" className="min-h-11 rounded-xl">
+            {t.browseKthProgrammes}
+          </Button>
+        </DialogTrigger>
+        <DialogContent
+          aria-describedby={undefined}
+          className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-xl overflow-y-auto overscroll-contain rounded-2xl p-4 sm:p-6"
+        >
+          <DialogTitle className="pr-8">{t.browseKthProgrammes}</DialogTitle>
+          <form
+            className="space-y-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!draft.programme) return;
+              setSelection(draft);
+              setBrowserOpen(false);
+            }}
           >
-            {degrees.map((value) => (
-              <option key={value} value={value}>
-                {degreeLabels[value]?.[lang] ?? value}
-              </option>
-            ))}
-          </ProgrammeSelect>
-          <ProgrammeSelect
-            label={t.kthSchool}
-            value={school}
-            placeholder={t.chooseSchool}
-            disabled={!degree}
-            onChange={(value) =>
-              setSelection({ ...emptyProgrammeSelection, degree, school: value })
-            }
-          >
-            {schools.map((value) => {
-              const name = schoolNames[value]?.[lang];
-              return (
-                <option key={value} value={value}>
-                  {value === "unlisted" ? t.unlistedSchool : name ? `${value} (${name})` : value}
-                </option>
-              );
-            })}
-          </ProgrammeSelect>
-          <ProgrammeSelect
-            label={t.programme}
-            value={code}
-            placeholder={t.chooseProgramme}
-            disabled={!school}
-            onChange={(value) =>
-              setSelection({
-                degree,
-                school,
-                programme: programmeOptions.find((programme) => programme.code === value) ?? null,
-                cohort: "",
-              })
-            }
-          >
-            {programmeOptions
-              .sort((a, b) => nameOf(a).localeCompare(nameOf(b), lang))
-              .map((programme) => (
-                <option key={programme.code} value={programme.code}>
-                  {nameOf(programme)} ({programme.code})
-                </option>
-              ))}
-          </ProgrammeSelect>
-          <ProgrammeSelect
-            label={t.admissionCohort}
-            value={cohort}
-            placeholder={t.chooseCohort}
-            disabled={!cohorts.data?.length}
-            onChange={(value) => setSelection((current) => ({ ...current, cohort: value }))}
-          >
-            {cohorts.data?.map((value) => (
-              <option key={value} value={value}>
-                {value.endsWith("2") ? t.autumnSemester : t.springSemester} {value.slice(0, 4)}
-              </option>
-            ))}
-          </ProgrammeSelect>
-        </div>
-        {catalogue.isLoading && (
-          <p role="status" className="text-sm text-muted-foreground">
-            {t.catalogueLoading}
-          </p>
-        )}
-        {catalogue.isError && (
-          <p role="alert" className="text-sm text-muted-foreground">
-            {t.catalogueFailed}{" "}
-            <a
-              href="https://www.kth.se/student/kurser/kurser-inom-program"
-              target="_blank"
-              rel="noreferrer"
-              className="font-semibold text-primary underline"
-            >
-              {t.officialSyllabus}
-            </a>
-          </p>
-        )}
-      </section>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <ProgrammeSelect
+                label={t.degreeType}
+                value={degree}
+                placeholder={t.chooseDegree}
+                disabled={!catalogue.data}
+                onChange={(value) => setDraft({ ...emptyProgrammeSelection, degree: value })}
+              >
+                {degrees.map((value) => (
+                  <option key={value} value={value}>
+                    {degreeLabels[value]?.[lang] ?? value}
+                  </option>
+                ))}
+              </ProgrammeSelect>
+              <ProgrammeSelect
+                label={t.kthSchool}
+                value={school}
+                placeholder={t.chooseSchool}
+                disabled={!degree}
+                onChange={(value) =>
+                  setDraft({ ...emptyProgrammeSelection, degree, school: value })
+                }
+              >
+                {schools.map((value) => {
+                  const name = schoolNames[value]?.[lang];
+                  return (
+                    <option key={value} value={value}>
+                      {value === "unlisted"
+                        ? t.unlistedSchool
+                        : name
+                          ? `${value} (${name})`
+                          : value}
+                    </option>
+                  );
+                })}
+              </ProgrammeSelect>
+              <ProgrammeSelect
+                className="sm:col-span-2"
+                label={t.programme}
+                value={draftCode}
+                placeholder={t.chooseProgramme}
+                disabled={!school}
+                onChange={(value) =>
+                  setDraft({
+                    degree,
+                    school,
+                    programme:
+                      programmeOptions.find((programme) => programme.code === value) ?? null,
+                    cohort: "",
+                  })
+                }
+              >
+                {programmeOptions
+                  .sort((a, b) => nameOf(a).localeCompare(nameOf(b), lang))
+                  .map((programme) => (
+                    <option key={programme.code} value={programme.code}>
+                      {nameOf(programme)} ({programme.code})
+                    </option>
+                  ))}
+              </ProgrammeSelect>
+              <ProgrammeSelect
+                className="sm:col-span-2"
+                label={t.admissionCohort}
+                value={draft.cohort}
+                placeholder={t.chooseCohort}
+                disabled={!draftCohorts.data?.length}
+                onChange={(value) => setDraft({ ...draft, cohort: value })}
+              >
+                {draftCohorts.data?.map((value) => (
+                  <option key={value} value={value}>
+                    {value.endsWith("2") ? t.autumnSemester : t.springSemester} {value.slice(0, 4)}
+                  </option>
+                ))}
+              </ProgrammeSelect>
+            </div>
+            {catalogue.isLoading && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {t.catalogueLoading}
+              </p>
+            )}
+            {catalogue.isError && (
+              <p role="alert" className="text-sm text-muted-foreground">
+                {t.catalogueFailed}{" "}
+                <a
+                  href="https://www.kth.se/student/kurser/kurser-inom-program"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-semibold text-primary underline"
+                >
+                  {t.officialSyllabus}
+                </a>
+              </p>
+            )}
+            <div className="flex justify-end">
+              <Button type="submit" disabled={!draft.programme} className="min-h-11 rounded-xl">
+                {t.chooseProgramme}
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {!plan ? (
         <p
@@ -295,112 +366,279 @@ export function PlanScreen({
         </p>
       ) : (
         <>
-          {plan.notes.length > 0 && (
-            <div className="flex items-start gap-2 rounded-xl border border-border bg-primary-soft p-3 text-sm">
-              <Info className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
-              <ul className="space-y-1">
-                {plan.notes.map((note) => (
-                  <li key={note}>{note}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {Array.from({ length: Math.ceil(plan.years) }, (_, index) => index + 1).map((year) => {
-            const yearCourses = plan.courses.filter((course) => course.year === year);
-            const yearHeading = `plan-year-${year}`;
-            const otherCourses = yearCourses.filter(
-              (course) =>
-                !semesters.some(
-                  ({ periods, season }) =>
-                    periods.includes(course.period) ||
-                    (!course.period && course.semester.startsWith(season)),
-                ),
-            );
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-xs font-semibold text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-2 rounded-full bg-primary" aria-hidden="true" />
+              {t.mandatoryCourses}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-2 rounded-full bg-success" aria-hidden="true" />
+              {t.electiveOptions}
+            </span>
+          </div>
+          {[
+            ...new Set([
+              ...Array.from({ length: Math.ceil(plan.years) }, (_, index) => index + 1),
+              ...plan.courses.map((course) => course.year),
+            ]),
+          ]
+            .sort((a, b) => a - b)
+            .map((year) => {
+              const yearCourses = plan.courses.filter((course) => course.year === year);
+              const yearTitle = t.yearN(year);
+              const unscheduled = yearCourses.filter(
+                (course) => !studyPeriods.includes(course.period),
+              );
+              const mandatoryCredits = plannedCredits({ ...plan, courses: yearCourses }, []);
 
-            return (
-              <section
-                key={year}
-                aria-labelledby={yearHeading}
-                className="overflow-hidden rounded-2xl border border-border bg-card shadow-card"
-              >
-                <h2
-                  id={yearHeading}
-                  className="bg-primary-soft px-3 py-2 font-display text-lg font-bold text-primary"
+              return (
+                <section
+                  key={year}
+                  className="space-y-2 rounded-2xl border border-border bg-card p-2 shadow-card sm:p-4"
                 >
-                  {t.yearN(year)}
-                </h2>
-                <div className="grid divide-y divide-border lg:grid-cols-2 lg:divide-x lg:divide-y-0">
-                  {semesters.map(({ label, season, periods }) => {
-                    const unconfirmed = yearCourses.filter(
-                      (course) => !course.period && course.semester.startsWith(season),
+                  <h2>
+                    <button
+                      type="button"
+                      onClick={(event) => openDetails(event.currentTarget, yearTitle, yearCourses)}
+                      className="flex min-h-11 w-full flex-wrap items-center gap-2 rounded-lg px-2 text-left hover:bg-secondary/60 focus-visible:outline-2 focus-visible:outline-primary"
+                    >
+                      <span className="mr-auto font-display text-lg font-bold">{yearTitle}</span>
+                      {mandatoryCredits > 0 && (
+                        <span className="text-xs font-semibold text-muted-foreground">
+                          {credits(mandatoryCredits)} · {t.mandatoryCourses}
+                        </span>
+                      )}
+                      <ChevronRight className="size-4 text-primary" aria-hidden="true" />
+                    </button>
+                  </h2>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {semesters.map(({ label, season, periods }) => {
+                      const courses = yearCourses.filter(
+                        (course) =>
+                          periods.includes(course.period) ||
+                          (!studyPeriods.includes(course.period) &&
+                            course.semester.startsWith(season)),
+                      );
+                      const calendarYear = courses
+                        .find((course) => course.semester.startsWith(season))
+                        ?.semester.match(/\b\d{4}\b/)?.[0];
+                      const title = calendarYear ? `${label} ${calendarYear}` : label;
+                      return (
+                        <button
+                          key={season}
+                          type="button"
+                          className="flex min-h-10 items-center justify-center gap-1 rounded-lg bg-secondary px-1 text-center text-xs font-semibold hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-primary sm:text-sm"
+                          onClick={(event) =>
+                            openDetails(event.currentTarget, `${yearTitle} · ${title}`, courses)
+                          }
+                        >
+                          {title}
+                          <ChevronRight className="size-3 shrink-0" aria-hidden="true" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {studyPeriods.map((period) => (
+                      <button
+                        key={period}
+                        type="button"
+                        className="min-h-9 rounded-md border border-border text-xs font-bold text-primary hover:bg-primary-soft focus-visible:outline-2 focus-visible:outline-primary"
+                        aria-label={`${yearTitle} · ${t.studyPeriod} ${period.slice(1)}`}
+                        onClick={(event) =>
+                          openDetails(
+                            event.currentTarget,
+                            `${yearTitle} · ${t.studyPeriod} ${period.slice(1)}`,
+                            yearCourses.filter((course) => course.period === period),
+                          )
+                        }
+                      >
+                        {period}
+                      </button>
+                    ))}
+                  </div>
+                  {(["mandatory", "elective"] as const).map((kind) => {
+                    const scheduled = yearCourses.filter(
+                      (course) => course.kind === kind && studyPeriods.includes(course.period),
                     );
-                    const calendarYear = yearCourses
-                      .find(
-                        (course) => periods.includes(course.period) || unconfirmed.includes(course),
-                      )
-                      ?.semester.match(/\b\d{4}\b/)?.[0];
-
+                    const unpublished = unscheduled.filter((course) => course.kind === kind);
+                    if (!scheduled.length && !unpublished.length) return null;
+                    const label = kind === "mandatory" ? t.mandatoryCourses : t.electiveOptions;
                     return (
-                      <section key={label} className="min-w-0 space-y-2 p-2.5">
-                        <h3 className="font-display text-base font-bold">
-                          {label}
-                          {calendarYear ? ` ${calendarYear}` : ""}
-                        </h3>
-                        <div className="grid gap-2 min-[380px]:grid-cols-2">
-                          {periods.map((period) => {
-                            const periodCourses = yearCourses.filter(
-                              (course) => course.period === period,
-                            );
-
-                            return (
-                              <section
-                                key={period}
-                                className="min-w-0 space-y-2 rounded-lg bg-secondary/55 p-2"
-                              >
-                                <h4 className="text-sm font-bold">
-                                  {t.studyPeriod} {period.slice(1)}
-                                </h4>
-                                {periodCourses.length === 0 ? (
-                                  <p className="text-xs text-muted-foreground">
-                                    {t.noPlannedCourses}
-                                  </p>
-                                ) : (
-                                  renderCourseGroups(periodCourses)
-                                )}
-                              </section>
-                            );
-                          })}
-                        </div>
-                        {unconfirmed.length > 0 && (
-                          <section className="space-y-2 rounded-lg bg-secondary/55 p-2">
-                            <h4 className="text-sm font-bold">{t.unconfirmedStudyPeriod}</h4>
-                            <div className="grid gap-2 min-[380px]:grid-cols-2">
-                              {renderCourseGroups(unconfirmed)}
-                            </div>
-                          </section>
+                      <div key={kind} className="space-y-1.5 border-t border-border pt-2">
+                        <h3 className="px-1 text-xs font-bold">{label}</h3>
+                        {scheduled.length > 0 && (
+                          <div className="grid grid-flow-row-dense grid-cols-4 gap-1.5">
+                            {groupCourses(scheduled).flatMap((courses) => {
+                              const columns = [
+                                ...new Set(
+                                  courses.map((course) => studyPeriods.indexOf(course.period) + 1),
+                                ),
+                              ].sort((a, b) => a - b);
+                              const start = columns[0] ?? 1;
+                              const end = columns.at(-1) ?? start;
+                              const blocks =
+                                end - start + 1 === columns.length
+                                  ? [{ start, end, courses }]
+                                  : columns.map((column) => ({
+                                      start: column,
+                                      end: column,
+                                      courses: courses.filter(
+                                        (course) => course.period === studyPeriods[column - 1],
+                                      ),
+                                    }));
+                              return blocks.map((block) => {
+                                const first = block.courses[0]!;
+                                return (
+                                  <button
+                                    key={`${courseKey(first)}-${block.start}`}
+                                    type="button"
+                                    style={{ gridColumn: `${block.start} / ${block.end + 1}` }}
+                                    onClick={(event) =>
+                                      openDetails(event.currentTarget, first.name, block.courses)
+                                    }
+                                    className={cn(
+                                      "flex min-h-16 min-w-0 flex-col items-start justify-between gap-1 rounded-lg border border-transparent px-1.5 py-2 text-left hover:border-current focus-visible:outline-2 focus-visible:outline-primary sm:px-3",
+                                      first.kind === "mandatory"
+                                        ? "bg-primary-soft text-primary"
+                                        : "bg-success-soft text-success",
+                                    )}
+                                  >
+                                    <span className="wrap-anywhere text-xs leading-tight font-semibold text-foreground sm:text-sm">
+                                      {first.name}
+                                    </span>
+                                    <span className="text-[10px] leading-tight font-semibold sm:text-xs">
+                                      {credits(
+                                        block.courses.reduce(
+                                          (total, course) => total + course.credits,
+                                          0,
+                                        ),
+                                      )}
+                                      {block.start !== block.end &&
+                                        ` · P${block.start}–P${block.end}`}
+                                    </span>
+                                  </button>
+                                );
+                              });
+                            })}
+                          </div>
                         )}
-                      </section>
+                        {unpublished.length > 0 && (
+                          <div className="rounded-lg border border-dashed border-border p-2">
+                            <h4 className="text-xs font-semibold text-muted-foreground">
+                              {t.unconfirmedStudyPeriod}
+                            </h4>
+                            <ul className="mt-1.5 grid gap-1.5 sm:grid-cols-2">
+                              {groupCourses(unpublished).map(
+                                ([first, ...rest]) =>
+                                  first && (
+                                    <li key={courseKey(first)}>
+                                      <button
+                                        type="button"
+                                        onClick={(event) =>
+                                          openDetails(event.currentTarget, first.name, [
+                                            first,
+                                            ...rest,
+                                          ])
+                                        }
+                                        className="flex min-h-10 w-full items-center gap-2 rounded-md bg-secondary/60 px-2 py-1 text-left hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
+                                      >
+                                        <span className="min-w-0 flex-1 wrap-anywhere text-xs font-semibold">
+                                          {first.name}
+                                        </span>
+                                        <span className="shrink-0 text-[10px] text-muted-foreground">
+                                          {credits(
+                                            [first, ...rest].reduce(
+                                              (sum, course) => sum + course.credits,
+                                              0,
+                                            ),
+                                          )}
+                                        </span>
+                                        <ChevronRight
+                                          className="size-3 shrink-0 text-primary"
+                                          aria-hidden="true"
+                                        />
+                                      </button>
+                                    </li>
+                                  ),
+                              )}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
                     );
                   })}
-                </div>
-                {otherCourses.length > 0 && (
-                  <section className="space-y-2 border-t border-border p-2.5">
-                    <h4 className="text-sm font-bold">{t.otherStudyPeriods}</h4>
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      {renderCourseGroups(otherCourses)}
-                    </div>
-                  </section>
-                )}
-              </section>
-            );
-          })}
+                </section>
+              );
+            })}
         </>
       )}
+      <Dialog
+        open={Boolean(details)}
+        onOpenChange={(open) => {
+          if (!open) setDetails(undefined);
+        }}
+      >
+        {details && (
+          <DialogContent
+            aria-describedby={undefined}
+            className="max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto overscroll-contain rounded-2xl p-4 sm:p-6"
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              detailsTrigger.current?.focus();
+            }}
+          >
+            <DialogTitle className="pr-8 leading-snug">{details.title}</DialogTitle>
+            {details.courses.length === 0 && (
+              <p className="text-sm text-muted-foreground">{t.noPlannedCourses}</p>
+            )}
+            {(["mandatory", "elective"] as const).map((kind) => {
+              const groups = groupCourses(details.courses.filter((course) => course.kind === kind));
+              if (groups.length === 0) return null;
+              return (
+                <div key={kind} className="space-y-2">
+                  <h3 className="text-sm font-bold">
+                    {kind === "mandatory" ? t.mandatoryCourses : t.electiveOptions}
+                  </h3>
+                  <ul className="grid gap-2 sm:grid-cols-2">
+                    {groups.map(
+                      ([first, ...rest]) =>
+                        first && (
+                          <li key={courseKey(first)}>
+                            <PlanCourseCard
+                              course={first}
+                              credits={credits(
+                                first.credits +
+                                  rest.reduce((sum, course) => sum + course.credits, 0),
+                              )}
+                              periods={[
+                                ...new Set(
+                                  [first, ...rest].map((course) => course.period).filter(Boolean),
+                                ),
+                              ]
+                                .sort()
+                                .join(", ")}
+                              t={t}
+                              lang={lang}
+                              mine={registered.has(first.code)}
+                              demo={demo && !code}
+                            />
+                          </li>
+                        ),
+                    )}
+                  </ul>
+                </div>
+              );
+            })}
+          </DialogContent>
+        )}
+      </Dialog>
     </section>
   );
 }
 
 function ProgrammeSelect({
+  className,
   label,
   value,
   placeholder,
@@ -408,6 +646,7 @@ function ProgrammeSelect({
   onChange,
   children,
 }: {
+  className?: string;
   label: string;
   value: string;
   placeholder: string;
@@ -416,7 +655,7 @@ function ProgrammeSelect({
   children: React.ReactNode;
 }) {
   return (
-    <label className="min-w-0 space-y-1.5 text-xs font-semibold">
+    <label className={cn("min-w-0 space-y-1.5 text-xs font-semibold", className)}>
       <span className="block">{label}</span>
       <select
         className="h-11 w-full min-w-0 truncate rounded-lg border border-border bg-background px-2 text-base md:text-sm focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50"
@@ -433,12 +672,16 @@ function ProgrammeSelect({
 
 function PlanCourseCard({
   course,
+  credits,
+  periods,
   t,
   lang,
   mine,
   demo,
 }: {
   course: PlanCourse;
+  credits: string;
+  periods: string;
   t: ProgressCopy;
   lang: Lang;
   mine: boolean;
@@ -463,8 +706,7 @@ function PlanCourseCard({
       <p className="flex flex-wrap items-center gap-x-2 text-[11px] leading-tight font-semibold text-muted-foreground">
         <span>{course.code}</span>
         <span>
-          {course.credits} {t.ectsUnit}
-          {course.spansTwoPeriods ? ` · ${course.period}` : ""}
+          {credits} · {periods || t.unconfirmedStudyPeriod}
         </span>
         {mine && <span className="text-primary">{t.yourCourse}</span>}
       </p>
