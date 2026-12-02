@@ -1,69 +1,89 @@
 import { Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import {
+  ArrowUpRight,
+  CalendarDays,
+  ChartNoAxesCombined,
+  ChevronLeft,
+  ChevronRight,
+  Map,
+  ZoomIn,
+} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 // Images live in public/landing/.
 const img = (name: string) => `/landing/${name}`;
 
+const setupSteps = [
+  {
+    title: "Upload your Ladok documents",
+    description:
+      "Download your transcript of records and certificate of registration from Ladok as PDFs. Sign in to UniJourney and upload both in Progress to see your grades and earned credits.",
+  },
+  {
+    title: "Choose your programme",
+    description:
+      "In Plan, select Browse KTH programmes. Choose your degree type, such as BSc or MSc, then your school and programme to see its required and elective courses.",
+  },
+  {
+    title: "Connect your schedule",
+    description:
+      "Copy your personal iCalendar link from KTH Calendar Settings. In UniJourney, go to Calendar, select Connect your schedule, and paste the link to see your timetable.",
+  },
+];
+
 const features = [
   {
-    n: "01",
-    t: "A clear path to your degree",
-    d: "See your programme structure at a glance — mandatory and elective courses by year and semester — and organize your studies with a plan that shows exactly what's next.",
-    bullets: [
-      "Programme structure laid out by year and semester",
-      "Mandatory and elective courses, ECTS and study periods",
-      "Your own plan, from first course to graduation",
-    ],
+    icon: Map,
+    title: "A clear path to your degree",
+    description:
+      "Browse your programme by year, semester and study period. See required and elective courses and how many ECTS each is worth.",
   },
   {
-    n: "02",
-    t: "Never miss a deadline",
-    d: "Smart push notifications tell you what needs you now, and everything lands on one friendly calendar you can actually read.",
-    bullets: [
-      "Exams, course registrations and course applications",
-      "University news and events, new grades, seminars and lectures",
-      "All of it on a user-friendly calendar, with reminders",
-    ],
+    icon: CalendarDays,
+    title: "Stay on top of deadlines",
+    description:
+      "See lectures, seminars, exams, application and registration dates in one calendar. Get updates on grades and university news.",
   },
   {
-    n: "03",
-    t: "Track your academic progress",
-    d: "Visual graphs and pie charts turn your record into something you can read in seconds — credits earned, courses passed, what still needs another try.",
-    bullets: [
-      "Credits per semester against your expected plan",
-      "Passed and failed courses, counted and colour-coded",
-      "Graphs and pie charts, from study period to full degree",
-    ],
+    icon: ChartNoAxesCombined,
+    title: "Track your academic progress",
+    description:
+      "See passed and failed courses at a glance. Compare the credits you’ve earned each semester with your study plan.",
   },
 ];
 
 const screens = [
   {
     src: img("dashboard.png"),
+    crop: { left: 14, top: 8, width: 393, height: 852, imageWidth: 428 },
     t: "Dashboard",
     d: "Academic year at a glance — programme progress, credits and the next deadline, right when you open the app.",
   },
   {
     src: img("progress.png"),
+    crop: { left: 26, top: 10, width: 393, height: 852, imageWidth: 457 },
     t: "Progress",
     d: "Credits earned against your expected study plan — see how far you've come and what's still ahead.",
   },
   {
     src: img("plan.png"),
+    crop: { left: 10, top: 10, width: 393, height: 852, imageWidth: 422 },
     t: "Plan",
     d: "Explore mandatory and elective courses by year, semester and study period, and build your programme plan.",
   },
   {
     src: img("calendar.png"),
+    crop: { left: 12, top: 7, width: 393, height: 852, imageWidth: 427 },
     t: "Calendar",
-    d: "Lectures, seminars, exams and registrations on a clear monthly view — with reminders and map links to rooms.",
+    d: "See lectures, seminars, exams and registrations in weekly and monthly views. Open an event for details and map links.",
   },
   {
     src: img("news.png"),
+    crop: { left: 6, top: 16, width: 393, height: 852, imageWidth: 423 },
     t: "News",
     d: "Stories from your university, filtered by topic — choose which notifications you want to receive.",
   },
-];
+] as const;
 
 const roadmap = [
   {
@@ -105,7 +125,28 @@ const team = [
   },
 ];
 
-const heroScreen = img("dashboard.png");
+type Screenshot = (typeof screens)[number];
+
+function ScreenshotImage({ screen }: { screen: Screenshot }) {
+  const { left, top, width, height, imageWidth } = screen.crop;
+  return (
+    <span
+      className="relative block overflow-hidden bg-card"
+      style={{ aspectRatio: `${width} / ${height}` }}
+    >
+      <img
+        src={screen.src}
+        alt={`UniJourney ${screen.t} screen`}
+        className="absolute max-w-none"
+        style={{
+          width: `${(imageWidth / width) * 100}%`,
+          left: `${(-left / width) * 100}%`,
+          top: `${(-top / height) * 100}%`,
+        }}
+      />
+    </span>
+  );
+}
 
 const arrow = (
   <svg
@@ -123,7 +164,36 @@ const arrow = (
 );
 
 export function Landing() {
-  const [zoom, setZoom] = useState<{ src: string; alt: string } | null>(null);
+  const [zoom, setZoom] = useState<Screenshot | null>(null);
+  const gallery = useRef<HTMLElement>(null);
+  const screenshotRail = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const section = gallery.current;
+    if (!section || !("IntersectionObserver" in window)) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting && entry.target instanceof HTMLElement) {
+            entry.target.setAttribute("data-visible", "true");
+            observer.unobserve(entry.target);
+          }
+        }
+      },
+      { threshold: 0.25 },
+    );
+    section.querySelectorAll("[data-screenshot]").forEach((card) => observer.observe(card));
+    return () => observer.disconnect();
+  }, []);
+
+  function moveScreens(direction: number) {
+    const rail = screenshotRail.current;
+    if (!rail) return;
+    const first = rail.children[0];
+    const second = rail.children[1];
+    if (!(first instanceof HTMLElement) || !(second instanceof HTMLElement)) return;
+    rail.scrollBy({ left: direction * (second.offsetLeft - first.offsetLeft) });
+  }
 
   useEffect(() => {
     if (!zoom) return;
@@ -144,7 +214,10 @@ export function Landing() {
           <img src={img("unijourney-logo.png")} alt="" className="h-10 w-10 shrink-0" />
           <span>UniJourney</span>
         </a>
-        <nav className="flex items-center gap-8 text-sm text-muted-foreground">
+        <nav className="flex items-center gap-4 text-sm text-muted-foreground lg:gap-8">
+          <a href="#how-it-works" className="hidden hover:text-foreground md:inline">
+            How it works
+          </a>
           <a href="#features" className="hidden hover:text-foreground md:inline">
             Features
           </a>
@@ -174,7 +247,7 @@ export function Landing() {
               Prototype live
             </span>
             <h1 className="mt-6 text-5xl font-semibold leading-[1.05] md:text-7xl">
-              Your university years, <em className="text-primary">mapped out.</em>
+              Your university journey, <em className="text-primary">mapped out.</em>
             </h1>
             <p className="mt-6 max-w-md text-lg text-muted-foreground">
               UniJourney helps students organize their studies, keep up with deadlines and track
@@ -198,18 +271,14 @@ export function Landing() {
           </div>
 
           <div className="relative mx-auto w-full max-w-[300px]">
-            <div className="float-slow rounded-[2.6rem] border-[6px] border-ink bg-ink shadow-2xl">
+            <div className="float-slow overflow-hidden rounded-[2rem] border-4 border-ink bg-ink shadow-2xl">
               <button
                 type="button"
-                onClick={() => setZoom({ src: heroScreen, alt: "UniJourney dashboard screen" })}
+                onClick={() => setZoom(screens[0])}
                 aria-label="Enlarge dashboard screen"
-                className="block w-full cursor-zoom-in"
+                className="block w-full cursor-zoom-in focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary"
               >
-                <img
-                  src={heroScreen}
-                  alt="UniJourney dashboard screen"
-                  className="block w-full rounded-[2rem]"
-                />
+                <ScreenshotImage screen={screens[0]} />
               </button>
             </div>
             <div className="absolute -bottom-4 -left-8 rounded-2xl bg-ink p-4 text-ink-foreground shadow-xl">
@@ -220,70 +289,116 @@ export function Landing() {
         </div>
       </section>
 
-      <section id="features" className="mx-auto max-w-6xl px-6 py-24">
-        <h2 className="max-w-xl text-4xl font-semibold md:text-5xl">What UniJourney gives you.</h2>
-        <p className="mt-4 max-w-xl text-lg text-muted-foreground">
-          Three things every student needs: know where you're going, never miss what's due, and see
-          how far you've come.
-        </p>
-        <div className="mt-14 grid gap-6 md:grid-cols-3">
-          {features.map((f) => (
-            <div
-              key={f.n}
-              className="flex flex-col rounded-2xl border bg-card p-8 transition hover:-translate-y-1 hover:shadow-lg"
-            >
-              <span className="font-serif text-4xl text-primary">{f.n}</span>
-              <h3 className="mt-6 text-2xl font-semibold">{f.t}</h3>
-              <p className="mt-3 text-muted-foreground">{f.d}</p>
-              <ul className="mt-6 space-y-3 border-t pt-6">
-                {f.bullets.map((b) => (
-                  <li key={b} className="flex items-start gap-3 text-sm">
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                      className="mt-0.5 h-4 w-4 shrink-0 text-primary"
-                    >
-                      <path d="m5 12 5 5L20 7" />
-                    </svg>
-                    <span>{b}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
+      <section
+        id="how-it-works"
+        aria-labelledby="how-it-works-title"
+        className="border-y border-border bg-secondary/40"
+      >
+        <div className="mx-auto max-w-6xl px-6 py-16 md:py-20">
+          <h2 id="how-it-works-title" className="text-4xl font-semibold md:text-5xl">
+            How it works
+          </h2>
+          <ol className="mt-8 grid gap-3 md:grid-cols-3 md:gap-5">
+            {setupSteps.map(({ title, description }, index) => (
+              <li
+                key={title}
+                className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 rounded-2xl border border-border bg-card p-4 md:flex md:flex-col md:p-6"
+              >
+                <span
+                  aria-hidden="true"
+                  className="grid size-8 place-items-center rounded-full bg-primary text-sm font-bold text-primary-foreground"
+                >
+                  {index + 1}
+                </span>
+                <div>
+                  <h3 className="text-lg font-semibold">{title}</h3>
+                  <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                    {description}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ol>
         </div>
       </section>
 
-      <section id="screens" className="mx-auto max-w-6xl px-6 py-24">
-        <h2 className="max-w-xl text-4xl font-semibold md:text-5xl">Inside the app</h2>
-        <p className="mt-4 max-w-xl text-lg text-muted-foreground">
-          Five core views keep your whole student life in one place.
-        </p>
-        <div className="mt-14 flex snap-x snap-mandatory gap-6 overflow-x-auto pb-4 lg:grid lg:grid-cols-5 lg:overflow-visible">
-          {screens.map((s) => (
-            <div key={s.t} className="w-[250px] shrink-0 snap-center lg:w-auto">
-              <div className="rounded-[1.9rem] border bg-card p-1.5 shadow-lg">
-                <button
-                  type="button"
-                  onClick={() => setZoom({ src: s.src, alt: `UniJourney ${s.t} screen` })}
-                  aria-label={`Enlarge ${s.t} screen`}
-                  className="block w-full cursor-zoom-in transition-transform hover:scale-[1.02]"
-                >
-                  <img
-                    src={s.src}
-                    alt={`UniJourney ${s.t} screen`}
-                    className="block w-full rounded-[1.5rem]"
-                  />
-                </button>
+      <section
+        id="features"
+        aria-labelledby="features-title"
+        className="mx-auto max-w-6xl px-6 py-14 md:py-24"
+      >
+        <h2 id="features-title" className="max-w-xl text-3xl font-semibold md:text-5xl">
+          What UniJourney gives you
+        </h2>
+        <ul className="mt-6 grid gap-3 md:mt-10 md:grid-cols-3 md:gap-6">
+          {features.map(({ icon: Icon, title, description }) => (
+            <li
+              key={title}
+              className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 rounded-2xl border border-border bg-card p-4 md:flex md:flex-col md:gap-4 md:p-6"
+            >
+              <span className="grid size-9 place-items-center rounded-lg bg-primary-soft text-primary md:size-11">
+                <Icon aria-hidden="true" className="size-5" />
+              </span>
+              <div className="min-w-0">
+                <h3 className="text-lg leading-tight font-semibold md:text-xl">{title}</h3>
+                <p className="mt-1.5 text-sm leading-relaxed text-muted-foreground">
+                  {description}
+                </p>
               </div>
-              <h3 className="mt-5 text-xl font-semibold">{s.t}</h3>
-              <p className="mt-2 text-sm text-muted-foreground">{s.d}</p>
-            </div>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section id="screens" ref={gallery} className="mx-auto max-w-6xl px-6 py-14 md:py-20">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <h2 className="text-3xl font-semibold md:text-5xl">Inside the app</h2>
+          <div className="flex gap-2 lg:hidden">
+            <button
+              type="button"
+              onClick={() => moveScreens(-1)}
+              aria-label="Previous screenshot"
+              className="grid size-10 place-items-center rounded-full border border-border bg-card text-primary hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              <ChevronLeft className="size-5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() => moveScreens(1)}
+              aria-label="Next screenshot"
+              className="grid size-10 place-items-center rounded-full border border-border bg-card text-primary hover:bg-secondary focus-visible:outline-2 focus-visible:outline-primary"
+            >
+              <ChevronRight className="size-5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+        <div
+          ref={screenshotRail}
+          className="relative mt-5 flex snap-x snap-mandatory scroll-px-1 gap-3 overflow-x-auto px-1 pt-2 pb-3 motion-safe:scroll-smooth lg:mt-7 lg:grid lg:grid-cols-5 lg:gap-4 lg:overflow-visible"
+        >
+          {screens.map((screen) => (
+            <article
+              key={screen.t}
+              data-screenshot
+              className="w-[min(68vw,220px)] shrink-0 snap-start lg:w-auto"
+            >
+              <button
+                type="button"
+                onClick={() => setZoom(screen)}
+                aria-label={`Enlarge ${screen.t} screen`}
+                className="relative block w-full cursor-zoom-in overflow-hidden rounded-2xl border border-border bg-card shadow-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary motion-safe:transition-transform motion-safe:hover:-translate-y-1 [article[data-visible=true]_&]:motion-safe:animate-[screenshot-arrive_550ms_ease-out]"
+              >
+                <ScreenshotImage screen={screen} />
+                <span
+                  className="absolute right-2 bottom-2 grid size-8 place-items-center rounded-full border border-border bg-card text-primary shadow-sm"
+                  aria-hidden="true"
+                >
+                  <ZoomIn className="size-4" />
+                </span>
+              </button>
+              <h3 className="mt-2 text-lg font-semibold">{screen.t}</h3>
+              <p className="mt-1 text-sm leading-snug text-muted-foreground">{screen.d}</p>
+            </article>
           ))}
         </div>
 
@@ -323,41 +438,50 @@ export function Landing() {
         </div>
       </section>
 
-      <section id="team" className="mx-auto max-w-6xl px-6 py-24">
-        <h2 className="max-w-xl text-4xl font-semibold md:text-5xl">
-          The people behind UniJourney
-        </h2>
-        <p className="mt-4 max-w-xl text-lg text-muted-foreground">
-          The dynamic team behind UniJourney, an app for students by students. Reach out on LinkedIn
-          — we're always happy to talk.
-        </p>
-        <div className="mt-14 grid gap-6 md:grid-cols-3">
-          {team.map((m) => (
-            <a
-              key={m.name}
-              href={m.linkedin}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="group flex flex-col rounded-2xl border bg-card p-8 transition hover:-translate-y-1 hover:shadow-lg"
-            >
-              <img
-                src={m.src}
-                alt={`Portrait of ${m.name}`}
-                className="h-28 w-28 rounded-full object-cover ring-2 ring-primary/25 ring-offset-4 ring-offset-card"
-              />
-              <h3 className="mt-6 text-2xl font-semibold">{m.name}</h3>
-              <p className="mt-2 text-sm font-semibold uppercase tracking-wide text-primary">
-                {m.role}
-              </p>
-              <span className="mt-auto inline-flex items-center gap-2 pt-6 text-sm font-semibold text-primary">
-                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className="h-4 w-4">
-                  <path d="M20.45 20.45h-3.56v-5.57c0-1.33-.02-3.04-1.85-3.04-1.85 0-2.14 1.45-2.14 2.94v5.67H9.35V9h3.41v1.56h.05c.48-.9 1.63-1.85 3.36-1.85 3.6 0 4.27 2.37 4.27 5.45v6.29zM5.34 7.43a2.07 2.07 0 1 1 0-4.14 2.07 2.07 0 0 1 0 4.14zM7.12 20.45H3.55V9h3.57v11.45zM22.22 0H1.77C.79 0 0 .77 0 1.72v20.55C0 23.23.79 24 1.77 24h20.45c.98 0 1.78-.77 1.78-1.73V1.72C24 .77 23.2 0 22.22 0z" />
-                </svg>
-                Connect on LinkedIn
-                <span className="transition group-hover:translate-x-1">→</span>
-              </span>
-            </a>
-          ))}
+      <section id="team" aria-labelledby="team-heading" className="border-t bg-secondary/40">
+        <div className="mx-auto max-w-6xl px-6 py-16 md:py-24">
+          <h2 id="team-heading" className="text-4xl font-semibold md:text-5xl">
+            The people behind UniJourney
+          </h2>
+          <p className="mt-3 max-w-xl text-lg text-muted-foreground">
+            Have a question or an idea for UniJourney? Connect with us on LinkedIn. We’d love to
+            hear from you.
+          </p>
+          <ul className="mt-8 grid gap-3 md:mt-10 md:grid-cols-3 md:gap-6">
+            {team.map((member) => (
+              <li key={member.name} className="min-w-0">
+                <a
+                  href={member.linkedin}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label={`Connect with ${member.name} on LinkedIn`}
+                  className="group grid h-full grid-cols-[minmax(0,2fr)_minmax(0,3fr)] overflow-hidden rounded-2xl border border-border bg-card transition-colors hover:border-primary/50 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary md:flex md:flex-col"
+                >
+                  <div className="grid min-h-32 place-items-center bg-secondary/60 px-2 py-4 md:py-8">
+                    <img
+                      src={member.src}
+                      alt=""
+                      width={800}
+                      height={800}
+                      loading="lazy"
+                      decoding="async"
+                      className="aspect-square w-full max-w-24 rounded-full object-cover ring-2 ring-card motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:scale-105 md:max-w-40"
+                    />
+                  </div>
+                  <div className="flex min-w-0 flex-1 flex-col justify-center gap-1.5 p-4 md:p-5">
+                    <h3 className="wrap-anywhere text-lg leading-tight font-semibold lg:text-xl">
+                      {member.name}
+                    </h3>
+                    <p className="text-sm leading-snug text-muted-foreground">{member.role}</p>
+                    <span className="mt-auto inline-flex items-center gap-1.5 pt-2 text-sm font-semibold text-primary md:pt-4">
+                      Connect on LinkedIn
+                      <ArrowUpRight className="size-4 shrink-0" aria-hidden="true" />
+                    </span>
+                  </div>
+                </a>
+              </li>
+            ))}
+          </ul>
         </div>
       </section>
 
@@ -370,7 +494,7 @@ export function Landing() {
           className="fixed inset-0 z-50 flex items-center justify-center bg-ink/80 p-6 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
-          aria-label={zoom.alt}
+          aria-label={`UniJourney ${zoom.t} screen`}
           onClick={() => setZoom(null)}
         >
           <button
@@ -391,12 +515,12 @@ export function Landing() {
               <path d="M18 6 6 18M6 6l12 12" />
             </svg>
           </button>
-          <img
-            src={zoom.src}
-            alt={zoom.alt}
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[85vh] max-w-full rounded-[2rem] bg-card p-2 shadow-2xl"
-          />
+          <div
+            onClick={(event) => event.stopPropagation()}
+            className="w-[min(100%,39dvh)] overflow-hidden rounded-xl border border-border shadow-2xl"
+          >
+            <ScreenshotImage screen={zoom} />
+          </div>
         </div>
       )}
     </div>
